@@ -83,6 +83,44 @@ public unsafe class Startup : IMod
         }
     }
 
+    /// <summary>Folder in a mod holding code patches (see <see cref="CodePatch"/>).</summary>
+    private const string PatchesFolder = "TIC/patches";
+
+    // Mods' changes to the game's code, written now, before the game runs it: each one whole or
+    // not at all (every byte it replaces is checked first).
+    private void ApplyCodePatches(List<(string Id, string Folder)> mods)
+    {
+        var module = Process.GetCurrentProcess().MainModule!;
+        var start = (long)module.BaseAddress;
+        var memory = ProcessMemory.Current;
+        foreach (var (id, folder) in mods)
+        {
+            var root = Path.Combine(folder, PatchesFolder);
+            if (!Directory.Exists(root))
+                continue;
+            foreach (var file in Directory.GetFiles(root, "*.json").Order(StringComparer.OrdinalIgnoreCase))
+            {
+                var name = $"{id}/{Path.GetFileName(file)}";
+                try
+                {
+                    var patch = CodePatch.Parse(name, File.ReadAllText(file));
+                    var problems = patch.Check((rva, length) => memory.Read(start + rva, length));
+                    if (problems.Count > 0)
+                    {
+                        Log($"code: {name} doesn't fit this game version, not applied: {string.Join("; ", problems.Take(5))}{(problems.Count > 5 ? $" (+{problems.Count - 5} more)" : "")}");
+                        continue;
+                    }
+                    patch.Apply(size => memory.Allocate(size), (rva, bytes) => memory.Write(start + rva, bytes));
+                    Log($"code: {name} applied ({patch.Patches.Count} change(s), {patch.Blob.Sum(b => b.Bytes.Length)} byte(s) of new code, {patch.Allocations.Count} allocation(s))");
+                }
+                catch (Exception error) when (error is IOException or FormatException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or System.ComponentModel.Win32Exception)
+                {
+                    Log($"code: {name}: {error.Message}; not applied");
+                }
+            }
+        }
+    }
+
     /// <summary>Folder in a mod holding replacement files: TIC/files/&lt;archive&gt;/&lt;path in it&gt;, e.g. TIC/files/0004/nxd/generaljob.nxd.</summary>
     private const string FilesFolder = "TIC/files";
 
@@ -222,6 +260,7 @@ public unsafe class Startup : IMod
         }
         if (edits.IsEmpty)
             Log("no enabled mod has table edits");
+        ApplyCodePatches(mods);
         PatchBattlesOnLoad(edits);
         ReplaceFilesOnLoad(mods);
         if (edits.IsEmpty && watch is null)
