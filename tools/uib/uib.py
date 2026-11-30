@@ -25,7 +25,10 @@ TYPE_NAMES = {1: 'Layer', 2: 'Image', 3: 'Text', 4: 'NineGrid', 6: 'Rect', 9: 'C
 STR_FIELDS = {
     1: [(0x04, 0)], 6: [(0x04, 0)], 9: [(0x04, 0)],
     2: [(0x04, 0), (0x180, 0x17C), (0x1AC, 0x1A8)],
-    3: [(0x04, 0), (0xF4, 0xE8)],
+    # Text: the type block starts at E+[E+0x4C] = E+0xB0 and the text string ref (+0x44 in that
+    # block) is relative to the block. (0xE8 was a coincidence in ffto_job_tree.uib, where the
+    # target happened to be the start of "BG"; in ffto_jobchange_ver03.uib it lands mid-string.)
+    3: [(0x04, 0), (0xF4, 0xB0)],
     4: [(0x04, 0), (0x174, 0x170), (0x1A0, 0x19C)],
     10: [(0x04, 0), (0x70, 0), (0x14C, 0x148), (0x178, 0x174)],
 }
@@ -149,7 +152,9 @@ class UIB:
         for a in range(0, limit, 4):
             v = self.I(a)
             t = a + v
-            if self.str_start - 0x1B0 <= t < len(self.d) and v > 0:
+            # t = field + value; the string itself is at t - k, so t may lie up to 0x1B0 past EOF
+            # (a ref to one of the last strings from a field 0x28+ bytes into its struct)
+            if self.str_start - 0x1B0 <= t < len(self.d) + 0x1B0 and v > 0:
                 ks = [k for k in range(0, 0x1B4, 4) if (t - k) in starts]
                 if ks:
                     out.append((a, v, frozenset((k, starts[t - k]) for k in ks)))
